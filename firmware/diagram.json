@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "author": "Nirosh Perera",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-s3-devkitc-1", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-dht22", "id": "dht1", "top": -57.3, "left": 148.2, "attrs": {} },
+    { "type": "wokwi-vcc", "id": "vcc1", "top": -8.84, "left": 105.6, "attrs": {} },
+    { "type": "wokwi-gnd", "id": "gnd1", "top": 86.4, "left": 201, "attrs": {} }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "dht1:VCC", "vcc1:VCC", "red", [ "v0", "h-48" ] ],
+    [ "dht1:SDA", "esp:21", "green", [ "v134.4", "h-76.7" ] ],
+    [ "dht1:GND", "gnd1:GND", "black", [ "v0", "h19.2" ] ]
+  ],
+  "dependencies": {}
+}

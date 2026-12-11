@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>S03 Server Room Dashboard</title>
+  <!-- Chart.js draws the line chart, SignalR client receives live readings -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@8.0.7/dist/browser/signalr.min.js"></script>
+  <!-- config.js holds the Function App address and key (NOT committed to GitHub) -->
+  <script src="config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 24px; background: #f4f6f8; color: #222; }
+    h1 { margin: 0 0 4px; }
+    #connection { color: #666; margin-bottom: 20px; }
+    #connection.ok { color: #2e7d32; }
+    #connection.error { color: #c62828; }
+    .cards { display: flex; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+    .card, .chart-box { background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .card { flex: 1; min-width: 160px; }
+    .label { color: #666; font-size: 14px; }
+    .value { font-size: 40px; font-weight: bold; }
+
+    /* Status colours: one colour per status band */
+    .status { display: inline-block; margin-top: 8px; padding: 6px 12px; border-radius: 6px;
+              color: #fff; font-weight: bold; font-size: 20px; background: #999; }
+    .status-LOW { background: #1e88e5; }               /* blue  */
+    .status-NORMAL { background: #2e7d32; }            /* green */
+    .status-CONDENSATION-RISK { background: #c62828; } /* red   */
+
+    /* Widget: time since last reading, red after 60 s */
+    #since { font-size: 40px; font-weight: bold; }
+    #since.late { color: #c62828; }
+  </style>
+</head>
+<body>
+  <h1>S03 University Server Room</h1>
+  <div id="connection">Connecting...</div>
+
+  <div class="cards">
+    <div class="card"><div class="label">Temperature</div><div class="value" id="temp">--</div></div>
+    <div class="card"><div class="label">Humidity</div><div class="value" id="hum">--</div></div>
+    <div class="card">
+      <div class="label">Dew point</div><div class="value" id="dew">--</div>
+      <div class="status" id="status">--</div>
+    </div>
+    <div class="card"><div class="label">Time since last reading</div><div id="since">--</div></div>
+  </div>
+
+  <div class="chart-box"><canvas id="chart"></canvas></div>
+
+  <!-- Extension C3: history chart for a time range the user picks -->
+  <div class="chart-box" style="margin-top: 20px;">
+    <h2 style="margin-top: 0;">History: dew point</h2>
+    <label>From <input type="datetime-local" id="historyFrom"></label>
+    <label style="margin-left: 12px;">To <input type="datetime-local" id="historyTo"></label>
+    <button id="historyButton" style="margin-left: 12px;">Show</button>
+    <span id="historyInfo" style="margin-left: 12px; color: #666;"></span>
+    <canvas id="historyChart"></canvas>
+  </div>
+
+  <script>
+    const API_URL = CONFIG.FUNCTION_BASE + "/api/readings?code=" + CONFIG.FUNCTION_KEY;
+    const SIGNALR_URL = CONFIG.FUNCTION_BASE + "/api";   // client adds /negotiate itself
+    const MAX_POINTS = 20;
+
+    const connectionEl = document.getElementById("connection");
+    const tempEl = document.getElementById("temp");
+    const humEl = document.getElementById("hum");
+    const dewEl = document.getElementById("dew");
+    const statusEl = document.getElementById("status");
+    const sinceEl = document.getElementById("since");
+
+    let readings = [];            // oldest first, at most MAX_POINTS
+    let lastReadingTime = null;   // time of the newest reading (milliseconds)
+
+    const chart = new Chart(document.getElementById("chart"), {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          { label: "Temperature (°C)", data: [], borderColor: "#e53935", yAxisID: "yTemp" },
+          { label: "Dew point (°C)", data: [], borderColor: "#8e24aa", yAxisID: "yTemp" },
+          { label: "Humidity (%)", data: [], borderColor: "#1e88e5", yAxisID: "yHum" }
+        ]
+      },
+      options: {
+        animation: false,
+        scales: {
+          yTemp: { position: "left", title: { display: true, text: "°C" } },
+          yHum: { position: "right", title: { display: true, text: "%" }, grid: { drawOnChartArea: false } }
+        }
+      }
+    });
+
+    // Show one reading in the cards
+    function showLatest(r) {
+      tempEl.textContent = r.temperature.toFixed(1) + " °C";
+      humEl.textContent = r.humidity.toFixed(1) + " %";
+      dewEl.textContent = r.dewPoint.toFixed(2) + " °C";
+      statusEl.textContent = r.status;
+      // "CONDENSATION RISK" -> class "status-CONDENSATION-RISK"
+      statusEl.className = "status status-" + r.status.replace(" ", "-");
+      lastReadingTime = new Date(r.receivedAt).getTime();
+      updateSince();
+    }
+
+    // Redraw the chart from the readings array
+    function updateChart() {
+      chart.data.labels = readings.map(r => new Date(r.receivedAt).toLocaleTimeString());
+      chart.data.datasets[0].data = readings.map(r => r.temperature);
+      chart.data.datasets[1].data = readings.map(r => r.dewPoint);
+      chart.data.datasets[2].data = readings.map(r => r.humidity);
+      chart.update();
+    }
+
+    // Add one new reading (from SignalR)
+    function addReading(r) {
+      readings.push(r);
+      if (readings.length > MAX_POINTS) readings.shift();   // keep only the newest 20
+      showLatest(r);
+      updateChart();
+    }
+
+    // Widget: seconds since the last reading, red when over 60 s
+    function updateSince() {
+      if (lastReadingTime === null) return;
+      const seconds = Math.max(0, Math.floor((Date.now() - lastReadingTime) / 1000));
+      sinceEl.textContent = seconds + " s";
+      sinceEl.classList.toggle("late", seconds > 60);
+    }
+
+    // 1) Load the recent readings once from the HTTP API
+    async function loadReadings() {
+      const response = await fetch(API_URL);
+      if (!response.ok) throw new Error("API returned HTTP " + response.status);
+      const data = await response.json();
+      readings = data.readings.slice().reverse();   // API gives newest first, chart needs oldest first
+      if (readings.length > 0) showLatest(readings[readings.length - 1]);
+      updateChart();
+    }
+
+    // 2) Then receive new readings live through Azure SignalR
+    async function startSignalR() {
+      const connection = new signalR.HubConnectionBuilder()
+        .withUrl(SIGNALR_URL, { withCredentials: false })   // needed because CORS is "*"
+        .withAutomaticReconnect()
+        .build();
+
+      // broadcastReading sends target "newReading" with one reading object
+      connection.on("newReading", reading => addReading(reading));
+
+      connection.onreconnecting(() => setConnection("Reconnecting to SignalR...", "error"));
+      connection.onreconnected(() => setConnection("Live (SignalR connected)", "ok"));
+      connection.onclose(() => setConnection("SignalR disconnected. Reload the page.", "error"));
+
+      await connection.start();
+      setConnection("Live (SignalR connected)", "ok");
+    }
+
+    function setConnection(text, cssClass) {
+      connectionEl.textContent = text;
+      connectionEl.className = cssClass;
+    }
+
+    async function start() {
+      try {
+        await loadReadings();
+        await startSignalR();
+      } catch (err) {
+        setConnection("Error: " + err.message, "error");
+      }
+    }
+
+    // ---------- Extension C3: history chart ----------
+    const HISTORY_URL = CONFIG.FUNCTION_BASE + "/api/history?code=" + CONFIG.FUNCTION_KEY;
+    const historyFromEl = document.getElementById("historyFrom");
+    const historyToEl = document.getElementById("historyTo");
+    const historyInfoEl = document.getElementById("historyInfo");
+
+    const historyChart = new Chart(document.getElementById("historyChart"), {
+      type: "line",
+      data: { labels: [], datasets: [{ label: "Dew point (°C)", data: [], borderColor: "#8e24aa" }] },
+      options: { animation: false }
+    });
+
+    // A Date as "YYYY-MM-DDTHH:MM" in local time, the format a datetime-local input uses
+    function toInputValue(date) {
+      const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+      return local.toISOString().slice(0, 16);
+    }
+
+    async function loadHistory() {
+      if (!historyFromEl.value || !historyToEl.value) {
+        historyInfoEl.textContent = "Pick both times.";
+        return;
+      }
+      // The inputs are local (KST) times; Cosmos DB stores receivedAt in UTC ISO format
+      const from = new Date(historyFromEl.value).toISOString();
+      const to = new Date(historyToEl.value).toISOString();
+      historyInfoEl.textContent = "Loading...";
+      try {
+        const url = HISTORY_URL + "&from=" + encodeURIComponent(from) + "&to=" + encodeURIComponent(to);
+        const response = await fetch(url);
+        if (!response.ok) throw new Error("API returned HTTP " + response.status);
+        const data = await response.json();
+        historyChart.data.labels = data.readings.map(r => new Date(r.receivedAt).toLocaleString());
+        historyChart.data.datasets[0].data = data.readings.map(r => r.dewPoint);
+        historyChart.update();
+        historyInfoEl.textContent = data.count + " reading(s)";
+      } catch (err) {
+        historyInfoEl.textContent = "Error: " + err.message;
+      }
+    }
+
+    // Default range: the last hour
+    const now = new Date();
+    historyFromEl.value = toInputValue(new Date(now.getTime() - 60 * 60 * 1000));
+    historyToEl.value = toInputValue(now);
+    document.getElementById("historyButton").addEventListener("click", loadHistory);
+
+    setInterval(updateSince, 1000);   // widget updates every second
+    start();
+  </script>
+</body>
+</html>
