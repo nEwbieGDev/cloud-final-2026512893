@@ -29,7 +29,7 @@ const char* DEVICE_KEY   = "PASTE_DEVICE_PRIMARY_KEY_HERE";
 // ---------- 3. Sensor and timing ----------
 #define DHTPIN  21
 #define DHTTYPE DHT22
-const unsigned long SEND_INTERVAL_MS = 20000;  // 30 s keeps you under the F1 free tier (8,000 msg/day)
+const unsigned long SEND_INTERVAL_MS = 20000;  // 20 s from S03 card = 4,320 msg/day, under F1 limit (8,000/day)
 const unsigned long SAS_TTL_SECONDS  = 3600;   // token valid for 1 hour, renewed automatically
 
 // Root certificate used by Azure IoT Hub (DigiCert Global Root G2, valid until 2038)
