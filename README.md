@@ -5,7 +5,7 @@
 - Scenario: S03 - University Server Room
 - Customer: the university IT centre. They want an early warning when the small server room gets too hot or when there is a risk of condensation.
 
-- Demo video: TODO (add link)
+- Demo video: https://youtu.be/oXrXO5Mv4U0
 
 ## What I built
 
